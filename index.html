@@ -1,0 +1,1375 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>The Midnight Delivery</title>
+    <style>
+      :root {
+        --bg: #080812;
+        --cell-empty: #252540;
+        --cell-slow: #5c3a1e;
+        --cell-fast: #0c4a6e;
+        --cell-wall: #0d0d12;
+        --cell-roadblock: #b01828;
+        --cell-trafficjam: #b06000;
+        --cell-start: #1a5e30;
+        --cell-goal: #8a6a00;
+        --agent-a: #ffd700;
+        --agent-b: #4cc9f0;
+        --panel-bg: #12122a;
+        --panel-border: #2a2a4a;
+        --text-primary: #e0e0ff;
+        --text-secondary: #8888aa;
+        --accent: #7b2ff7;
+        --log-bg: #0d0d1f;
+        --energy-bar: #06d6a0;
+        --token-bar: #f72585;
+        --timer-high: #22cc44;
+        --timer-mid: #ddbb00;
+        --timer-low: #ff2200;
+      }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        min-height: 100vh;
+        background:
+          radial-gradient(circle at top left, rgba(123,47,247,0.22), transparent 28%),
+          radial-gradient(circle at bottom right, rgba(76,201,240,0.18), transparent 24%),
+          linear-gradient(180deg, #060611 0%, var(--bg) 100%);
+        color: var(--text-primary);
+        font-family: "Bahnschrift","Trebuchet MS","Segoe UI",sans-serif;
+      }
+      .app {
+        width: min(1440px, calc(100vw - 24px));
+        margin: 18px auto;
+        padding: 20px;
+        border: 1px solid rgba(224,224,255,0.08);
+        border-radius: 24px;
+        background: rgba(10,10,26,0.82);
+        backdrop-filter: blur(16px);
+        box-shadow: 0 24px 80px rgba(0,0,0,0.4);
+      }
+      .titlebar {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+      .titlebar h1 {
+        font-size: clamp(22px,3.5vw,46px);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .titlebar p { color: var(--text-secondary); margin-top: 4px; font-size: 13px; }
+      #turn-info {
+        color: var(--text-secondary);
+        font-size: 14px;
+        white-space: nowrap;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+        gap: 16px;
+      }
+      .board-shell, .sidebar, .log-shell, .panel, .controls {
+        border: 1px solid var(--panel-border);
+        background: linear-gradient(180deg, rgba(18,18,42,0.97), rgba(10,10,26,0.97));
+        border-radius: 20px;
+      }
+      .board-shell { padding: 16px; }
+      .sidebar { display: grid; gap: 14px; padding: 0; border: none; background: none; }
+
+      /* ── Timer ── */s
+      .timer-shell { margin-bottom: 12px; }
+      .timer-label {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        margin-bottom: 6px;
+        font-size: 13px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--text-secondary);
+      }
+      #timer-text {
+        font-size: 26px;
+        font-weight: 800;
+        color: var(--timer-high);
+        transition: color 0.6s;
+        letter-spacing: 0.04em;
+      }
+      .timer-track {
+        height: 14px;
+        border-radius: 999px;
+        background: rgba(255,255,255,0.08);
+        overflow: hidden;
+      }
+      #timer-bar {
+        height: 100%;
+        border-radius: inherit;
+        background: var(--timer-high);
+        transition: width 0.9s linear, background 0.6s;
+        width: 100%;
+      }
+
+      /* ── Grid ── */
+      #grid {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 5px;
+        margin-top: 10px;
+      }
+      .cell {
+        aspect-ratio: 1;
+        border-radius: 10px;
+        position: relative;
+        border: 1px solid rgba(255,255,255,0.04);
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .cell-empty    { background: var(--cell-empty); }
+      .cell-slow     { background: var(--cell-slow); }
+      .cell-fast     { background: var(--cell-fast); }
+      .cell-wall     { background: var(--cell-wall); box-shadow: inset 0 0 0 2px #1e1e2e; }
+      .cell-start    { background: linear-gradient(145deg,#28885a,var(--cell-start)); }
+      .cell-goal     {
+        background: linear-gradient(145deg,#c8a800,var(--cell-goal));
+        box-shadow: 0 0 0 1px rgba(200,168,0,0.5), 0 0 18px rgba(200,168,0,0.35);
+        animation: pulse-goal 1.6s infinite alternate;
+      }
+      .cell-roadblock {
+        background: linear-gradient(145deg,#e02040,var(--cell-roadblock));
+        box-shadow: 0 0 10px rgba(176,24,40,0.6), inset 0 0 0 1px #ff3352;
+        animation: blink-rb 1.1s infinite alternate;
+      }
+      .cell-trafficjam {
+        background: linear-gradient(145deg,#e08000,var(--cell-trafficjam));
+        box-shadow: 0 0 7px rgba(176,96,0,0.5);
+      }
+      @keyframes pulse-goal {
+        from { transform: scale(1); box-shadow: 0 0 0 1px rgba(200,168,0,0.5), 0 0 16px rgba(200,168,0,0.35); }
+        to   { transform: scale(1.04); box-shadow: 0 0 0 2px rgba(200,168,0,0.8), 0 0 28px rgba(200,168,0,0.6); }
+      }
+      @keyframes blink-rb {
+        from { opacity: 1; }
+        to   { opacity: 0.78; }
+      }
+
+      /* Cell labels */
+      .cell-slow::after, .cell-fast::after, .cell-wall::after {
+        position: absolute;
+        bottom: 2px;
+        left: 0; right: 0;
+        text-align: center;
+        font-size: 7px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        pointer-events: none;
+      }
+      .cell-slow::after  { content: 'SLOW'; color: #ffaa55; }
+      .cell-fast::after  { content: 'FAST'; color: #55ccff; }
+      .cell-wall::after  { content: ''; }
+
+      /* Obstacle turn badge */
+      .obs-badge {
+        position: absolute;
+        top: 2px; right: 3px;
+        font-size: 8px;
+        font-weight: 800;
+        color: #fff;
+        opacity: 0.9;
+        pointer-events: none;
+      }
+
+      /* Agents */
+      .agent {
+        position: absolute;
+        inset: 14%;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        font-weight: 800;
+        font-size: 11px;
+        color: #05050f;
+        z-index: 2;
+      }
+      .agent-a { background: var(--agent-a); box-shadow: 0 0 8px rgba(255,215,0,0.7); }
+      .agent-b { background: var(--agent-b); box-shadow: 0 0 8px rgba(76,201,240,0.7); }
+
+      /* ── Legend ── */
+      .legend {
+        margin-top: 12px;
+        padding: 10px 12px;
+        background: rgba(255,255,255,0.03);
+        border: 1px solid rgba(255,255,255,0.06);
+        border-radius: 12px;
+      }
+      .legend-title {
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--text-secondary);
+        margin-bottom: 8px;
+      }
+      .legend-items {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 6px 8px;
+      }
+      .legend-item {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      .ls {
+        width: 14px; height: 14px;
+        border-radius: 4px;
+        flex-shrink: 0;
+        border: 1px solid rgba(255,255,255,0.1);
+      }
+      .ls.cell-empty    { background: var(--cell-empty); }
+      .ls.cell-slow     { background: var(--cell-slow); }
+      .ls.cell-fast     { background: var(--cell-fast); }
+      .ls.cell-wall     { background: var(--cell-wall); }
+      .ls.cell-start    { background: var(--cell-start); }
+      .ls.cell-goal     { background: #c8a800; }
+      .ls.cell-roadblock{ background: var(--cell-roadblock); }
+      .ls.cell-trafficjam{ background: var(--cell-trafficjam); }
+      .ls.agent-a-ls    { background: var(--agent-a); border-radius: 50%; }
+      .ls.agent-b-ls    { background: var(--agent-b); border-radius: 50%; }
+
+      /* ── Panels ── */
+      .panel { padding: 14px; border: 1px solid var(--panel-border); border-radius: 20px; background: linear-gradient(180deg,rgba(18,18,42,0.97),rgba(10,10,26,0.97)); }
+      .panel h2, .controls h2, .log-shell h2 {
+        margin-bottom: 12px;
+        font-size: 13px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+      }
+      .panel-a h2 { color: var(--agent-a); }
+      .panel-b h2 { color: var(--agent-b); }
+      .metric { margin-bottom: 10px; }
+      .metric-head, .info-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+      .info-row strong { color: var(--text-primary); font-size: 13px; }
+      .info-row { margin-top: 6px; }
+      .meter {
+        margin-top: 5px;
+        height: 9px;
+        border-radius: 999px;
+        background: rgba(255,255,255,0.08);
+        overflow: hidden;
+      }
+      .meter-fill { height: 100%; border-radius: inherit; transition: width 0.3s; }
+      .meter-fill.energy  { background: var(--energy-bar); }
+      .meter-fill.tokens  { background: var(--token-bar); }
+      .info-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 5px 8px;
+        margin-top: 8px;
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+
+      /* ── Controls ── */
+      .controls { padding: 14px; border: 1px solid var(--panel-border); border-radius: 20px; background: linear-gradient(180deg,rgba(18,18,42,0.97),rgba(10,10,26,0.97)); }
+      .controls-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 13px;
+        color: var(--text-secondary);
+        margin-bottom: 6px;
+      }
+      input[type="range"] { width: 100%; accent-color: var(--accent); }
+      .button-row { display: flex; gap: 10px; margin-top: 12px; }
+      button {
+        flex: 1;
+        padding: 11px 10px;
+        border: 0;
+        border-radius: 999px;
+        color: white;
+        font: inherit;
+        font-weight: 700;
+        font-size: 13px;
+        cursor: pointer;
+        letter-spacing: 0.04em;
+      }
+      #start-button  { background: linear-gradient(135deg,#22aa44,#118833); }
+      #newmap-button { background: linear-gradient(135deg,var(--accent),#3b82f6); }
+
+      /* ── Log ── */
+      .log-shell { margin-top: 14px; padding: 16px; }
+      #decision-log { display: grid; gap: 8px; }
+      .log-entry {
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: var(--log-bg);
+        color: var(--text-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+        border-left: 2px solid var(--panel-border);
+      }
+      .log-entry.log-a { border-left-color: var(--agent-a); }
+      .log-entry.log-b { border-left-color: var(--agent-b); }
+
+      /* ── Overlay ── */
+      #overlay {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: rgba(6,6,17,0.85);
+        z-index: 1000;
+        backdrop-filter: blur(4px);
+      }
+      #overlay[hidden] { display: none; }
+      .overlay-card {
+        width: min(480px, calc(100vw - 32px));
+        padding: 32px;
+        border-radius: 24px;
+        text-align: center;
+        border: 1px solid var(--panel-border);
+        background: linear-gradient(180deg,rgba(18,18,42,0.99),rgba(10,10,26,0.99));
+      }
+      .overlay-card h2 { font-size: 22px; margin-bottom: 10px; }
+      .overlay-card p  { color: var(--text-secondary); margin-bottom: 20px; font-size: 14px; }
+      .overlay-card button {
+        flex: none;
+        width: 180px;
+        background: linear-gradient(135deg,var(--accent),#3b82f6);
+      }
+
+      /* ── Winner colors ── */
+      .winner-a { color: var(--agent-a); }
+      .winner-b { color: var(--agent-b); }
+
+      @media (max-width: 900px) {
+        .layout { grid-template-columns: 1fr; }
+        .legend-items { grid-template-columns: repeat(3,1fr); }
+        .app { margin: 8px auto; padding: 12px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <div class="titlebar">
+        <div>
+          <h1>The Midnight Delivery</h1>
+          <p>AI Strategy: Minimax vs Fuzzy Logic — reach the goal before time runs out</p>
+        </div>
+        <div id="turn-info">Turn: 0 | Phase: Agent A</div>
+      </div>
+
+      <div class="layout">
+        <section class="board-shell">
+          <div class="timer-shell">
+            <div class="timer-label">
+              <span>⏱ Time Remaining</span>
+              <span id="timer-text">2:00</span>
+            </div>
+            <div class="timer-track">
+              <div id="timer-bar"></div>
+            </div>
+          </div>
+          <div id="grid" aria-label="12 by 12 city grid"></div>
+          <div class="legend">
+            <div class="legend-title">Map Legend</div>
+            <div class="legend-items">
+              <div class="legend-item"><span class="ls cell-empty"></span>Road</div>
+              <div class="legend-item"><span class="ls cell-slow"></span>Slow Zone</div>
+              <div class="legend-item"><span class="ls cell-fast"></span>Fast Lane</div>
+              <div class="legend-item"><span class="ls cell-wall"></span>Wall</div>
+              <div class="legend-item"><span class="ls cell-start"></span>Start</div>
+              <div class="legend-item"><span class="ls cell-goal"></span>Goal</div>
+              <div class="legend-item"><span class="ls cell-roadblock"></span>Roadblock</div>
+              <div class="legend-item"><span class="ls cell-trafficjam"></span>Traffic Jam</div>
+              <div class="legend-item"><span class="ls agent-a-ls"></span>Agent A</div>
+              <div class="legend-item"><span class="ls agent-b-ls"></span>Agent B</div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="sidebar">
+          <section class="panel panel-a">
+            <h2>Agent A — Delivery</h2>
+            <div id="panel-a-body"></div>
+          </section>
+          <section class="panel panel-b">
+            <h2>Agent B — Blocker</h2>
+            <div id="panel-b-body"></div>
+          </section>
+          <section class="controls">
+            <h2>Controls</h2>
+            <div class="controls-row"><span>Speed</span><span>Slow → Fast</span></div>
+            <input id="speed-slider" type="range" min="1" max="10" value="5" />
+            <div class="button-row">
+              <button id="start-button" type="button">▶ Start</button>
+              <button id="newmap-button" type="button">⟳ New Map</button>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <section class="log-shell">
+        <h2>Decision Log</h2>
+        <div id="decision-log"></div>
+      </section>
+    </div>
+
+    <div id="overlay" hidden>
+      <div class="overlay-card">
+        <h2 id="overlay-title"></h2>
+        <p id="overlay-text"></p>
+        <button id="overlay-newmap" type="button">⟳ New Map</button>
+      </div>
+    </div>
+
+    <script>
+      /* ═══════════════════════════════════════════
+         CONFIG
+      ═══════════════════════════════════════════ */
+      const CONFIG = {
+        GRID_SIZE: 12,
+        GAME_TIME_SECONDS: 120,
+        AGENT_A_ENERGY_START: 20,
+        AGENT_B_ENERGY_START: 15,
+        AGENT_A_TOKENS_START: 6,
+        AGENT_B_TOKENS_START: 12,
+        ENERGY_MOVE_EMPTY: 1,
+        ENERGY_MOVE_SLOW: 2,
+        ENERGY_MOVE_TRAFFICJAM: 3,
+        ENERGY_BOOST: 4,
+        ENERGY_WAIT_GAIN: 3,
+        ENERGY_REMOVE_OBSTACLE: 2,
+        TOKENS_REMOVE_COST: 1,        // A's cost to remove an obstacle
+        TOKENS_ROADBLOCK_COST: 3,     // B's cost to place a roadblock
+        TOKENS_TRAFFICJAM_COST: 2,    // B's cost to place a traffic jam
+        ROADBLOCK_DURATION: 10,
+        TRAFFICJAM_DURATION: 14,
+        MAX_OBSTACLES: 6,
+        AGENT_B_PLACEMENT_RANGE: 7,
+        AGENT_B_TOKEN_REGEN_INTERVAL: 5,
+        AGENT_A_TOKEN_REGEN_INTERVAL: 8,
+        MINIMAX_DEPTH: 3,
+        WALL_DENSITY: 0.22,
+        SLOW_DENSITY: 0.15,
+        FAST_DENSITY: 0.12,
+        MIN_GOAL_DISTANCE: 8,
+        TURN_INTERVAL_MS: 800,
+      };
+
+      /* ═══════════════════════════════════════════
+         MAP ENGINE
+      ═══════════════════════════════════════════ */
+      function serializePos(pos) { return `${pos.row},${pos.col}`; }
+      function posEqual(a, b) { return a.row === b.row && a.col === b.col; }
+      function manhattan(a, b) { return Math.abs(a.row - b.row) + Math.abs(a.col - b.col); }
+      function withinBounds(pos) {
+        return pos.row >= 0 && pos.row < CONFIG.GRID_SIZE && pos.col >= 0 && pos.col < CONFIG.GRID_SIZE;
+      }
+      function cloneGrid(grid) { return grid.map(row => row.slice()); }
+
+      function isPassable(type) {
+        return type !== 'wall' && type !== 'roadblock';
+      }
+
+      function moveCost(type) {
+        if (type === 'slow') return CONFIG.ENERGY_MOVE_SLOW;
+        if (type === 'trafficjam') return CONFIG.ENERGY_MOVE_TRAFFICJAM;
+        if (type === 'fast') return 0;
+        if (type === 'start' || type === 'goal') return 0;
+        return CONFIG.ENERGY_MOVE_EMPTY;
+      }
+
+      function getNeighbors(pos, grid) {
+        const deltas = [{ row: -1, col: 0 }, { row: 1, col: 0 }, { row: 0, col: -1 }, { row: 0, col: 1 }];
+        const out = [];
+        for (const d of deltas) {
+          const next = { row: pos.row + d.row, col: pos.col + d.col };
+          if (!withinBounds(next)) continue;
+          const type = grid[next.row][next.col];
+          if (!isPassable(type)) continue;
+          out.push({ pos: next, type });
+        }
+        return out;
+      }
+
+      function bfsReachable(grid, start, goal) {
+        const queue = [start];
+        const visited = new Set([serializePos(start)]);
+        while (queue.length) {
+          const cur = queue.shift();
+          if (posEqual(cur, goal)) return true;
+          for (const nb of getNeighbors(cur, grid)) {
+            const key = serializePos(nb.pos);
+            if (!visited.has(key)) { visited.add(key); queue.push(nb.pos); }
+          }
+        }
+        return false;
+      }
+
+      /* Generate grid — returns { grid, start, goal } with dynamic goal */
+      function pickRandomGoal(grid, start) {
+        const candidates = [];
+        for (let r = 0; r < CONFIG.GRID_SIZE; r++) {
+          for (let c = 0; c < CONFIG.GRID_SIZE; c++) {
+            const pos = { row: r, col: c };
+            if (posEqual(pos, start)) continue;
+            const type = grid[r][c];
+            if (type === 'wall' || type === 'start') continue;
+            if (manhattan(pos, start) >= CONFIG.MIN_GOAL_DISTANCE) {
+              if (bfsReachable(grid, start, pos)) candidates.push(pos);
+            }
+          }
+        }
+        if (!candidates.length) return { row: CONFIG.GRID_SIZE - 2, col: CONFIG.GRID_SIZE - 2 };
+        return candidates[Math.floor(Math.random() * candidates.length)];
+      }
+
+      function pickRandomBStart(grid, start, goal) {
+        const candidates = [];
+        for (let r = 0; r < CONFIG.GRID_SIZE; r++) {
+          for (let c = 0; c < CONFIG.GRID_SIZE; c++) {
+            const pos = { row: r, col: c };
+            if (posEqual(pos, start) || posEqual(pos, goal)) continue;
+            const type = grid[r][c];
+            if (type === 'wall' || type === 'start' || type === 'goal') continue;
+            if (manhattan(pos, start) >= 4 && manhattan(pos, goal) >= 2) {
+              candidates.push(pos);
+            }
+          }
+        }
+        if (!candidates.length) return { row: 0, col: CONFIG.GRID_SIZE - 1 };
+        return candidates[Math.floor(Math.random() * candidates.length)];
+      }
+
+      function generateGrid() {
+        const size = CONFIG.GRID_SIZE;
+        const start = { row: 1, col: 1 };
+        const protectedCells = new Set([
+          serializePos(start),
+          serializePos({ row: 2, col: 1 }),
+          serializePos({ row: 1, col: 2 }),
+        ]);
+
+        for (let attempt = 0; attempt < 600; attempt++) {
+          const grid = Array.from({ length: size }, () => Array.from({ length: size }, () => 'empty'));
+          for (let r = 0; r < size; r++) {
+            for (let c = 0; c < size; c++) {
+              if (protectedCells.has(`${r},${c}`)) continue;
+              const roll = Math.random();
+              if (roll < CONFIG.WALL_DENSITY) grid[r][c] = 'wall';
+              else if (roll < CONFIG.WALL_DENSITY + CONFIG.SLOW_DENSITY) grid[r][c] = 'slow';
+              else if (roll < CONFIG.WALL_DENSITY + CONFIG.SLOW_DENSITY + CONFIG.FAST_DENSITY) grid[r][c] = 'fast';
+            }
+          }
+          grid[start.row][start.col] = 'start';
+          const goal = pickRandomGoal(grid, start);
+          if (goal) {
+            grid[goal.row][goal.col] = 'goal';
+            return { grid, start, goal };
+          }
+        }
+        // Fallback: clear grid
+        const fallback = Array.from({ length: size }, () => Array.from({ length: size }, () => 'empty'));
+        const goal = { row: size - 2, col: size - 2 };
+        fallback[start.row][start.col] = 'start';
+        fallback[goal.row][goal.col] = 'goal';
+        return { grid: fallback, start, goal };
+      }
+
+      /* ═══════════════════════════════════════════
+         PRIORITY QUEUE
+      ═══════════════════════════════════════════ */
+      class PriorityQueue {
+        constructor() { this.items = []; }
+        isEmpty() { return this.items.length === 0; }
+        push(v) { this.items.push(v); this._up(this.items.length - 1); }
+        pop() {
+          const root = this.items[0];
+          const end = this.items.pop();
+          if (this.items.length) { this.items[0] = end; this._down(0); }
+          return root;
+        }
+        _up(i) {
+          while (i > 0) {
+            const p = Math.floor((i - 1) / 2);
+            if (this.items[p].f <= this.items[i].f) break;
+            [this.items[p], this.items[i]] = [this.items[i], this.items[p]]; i = p;
+          }
+        }
+        _down(i) {
+          while (true) {
+            let s = i;
+            const l = i * 2 + 1, r = i * 2 + 2;
+            if (l < this.items.length && this.items[l].f < this.items[s].f) s = l;
+            if (r < this.items.length && this.items[r].f < this.items[s].f) s = r;
+            if (s === i) break;
+            [this.items[i], this.items[s]] = [this.items[s], this.items[i]]; i = s;
+          }
+        }
+      }
+
+      /* ═══════════════════════════════════════════
+         PATHFINDING
+      ═══════════════════════════════════════════ */
+      function reconstructPath(node) {
+        const path = [];
+        let cur = node;
+        while (cur) { path.unshift(cur.pos); cur = cur.parent; }
+        return path;
+      }
+
+      function astar(start, goal, grid) {
+        const open = new PriorityQueue();
+        open.push({ pos: start, g: 0, f: manhattan(start, goal), parent: null });
+        const visited = new Map([[serializePos(start), 0]]);
+        while (!open.isEmpty()) {
+          const cur = open.pop();
+          if (posEqual(cur.pos, goal)) return { path: reconstructPath(cur), cost: cur.g };
+          for (const nb of getNeighbors(cur.pos, grid)) {
+            const g = cur.g + moveCost(nb.type);
+            const f = g + manhattan(nb.pos, goal);
+            const key = serializePos(nb.pos);
+            if (!visited.has(key) || g < visited.get(key)) {
+              visited.set(key, g);
+              open.push({ pos: nb.pos, g, f, parent: cur });
+            }
+          }
+        }
+        return null;
+      }
+
+      function dls(pos, goal, limit, grid, visited) {
+        if (posEqual(pos, goal)) return [pos];
+        if (limit === 0) return null;
+        for (const nb of getNeighbors(pos, grid)) {
+          const key = serializePos(nb.pos);
+          if (visited.has(key)) continue;
+          visited.add(key);
+          const res = dls(nb.pos, goal, limit - 1, grid, visited);
+          if (res) { visited.delete(key); return [pos].concat(res); }
+          visited.delete(key);
+        }
+        return null;
+      }
+
+      function iddfs(start, goal, grid) {
+        for (let d = 1; d <= 40; d++) {
+          const res = dls(start, goal, d, grid, new Set([serializePos(start)]));
+          if (res) return res;
+        }
+        return null;
+      }
+
+      /* ═══════════════════════════════════════════
+         GAME STATE
+      ═══════════════════════════════════════════ */
+      function normalizeGrid(state) {
+        state.grid = cloneGrid(state.baseGrid);
+        for (const obs of state.activeObstacles) {
+          state.grid[obs.row][obs.col] = obs.type;
+        }
+        state.baseGrid[state.start.row][state.start.col] = 'start';
+        state.baseGrid[state.goal.row][state.goal.col] = 'goal';
+        state.grid[state.start.row][state.start.col] = 'start';
+        state.grid[state.goal.row][state.goal.col] = 'goal';
+      }
+
+      function initGameState() {
+        const { grid: rawGrid, start, goal } = generateGrid();
+        const baseGrid = cloneGrid(rawGrid);
+        const grid = cloneGrid(rawGrid);
+        const bStart = pickRandomBStart(grid, start, goal);
+        const state = {
+          grid, baseGrid, start, goal,
+          agentA: { position: { ...start }, energy: CONFIG.AGENT_A_ENERGY_START, obstacleTokens: CONFIG.AGENT_A_TOKENS_START },
+          agentB: { position: { ...bStart }, energy: CONFIG.AGENT_B_ENERGY_START, obstacleTokens: CONFIG.AGENT_B_TOKENS_START },
+          activeObstacles: [],
+          timeRemainingSeconds: CONFIG.GAME_TIME_SECONDS,
+          currentTurn: 0,
+          phase: 'A',
+          gameOver: false,
+          winner: null,
+          lastActionA: null,
+          lastActionB: null,
+          prunedBranches: 0,
+          aStarCost: 0,
+          fuzzyValues: {},
+          logEntries: [],
+        };
+        normalizeGrid(state);
+        return state;
+      }
+
+      function cloneState(state) { return JSON.parse(JSON.stringify(state)); }
+      function capEnergy(v, cap) { return Math.max(0, Math.min(cap, v)); }
+
+      function removeObstacleAt(state, row, col) {
+        const idx = state.activeObstacles.findIndex(o => o.row === row && o.col === col);
+        if (idx === -1) return false;
+        state.activeObstacles.splice(idx, 1);
+        normalizeGrid(state);
+        return true;
+      }
+
+      function expireObstacles(state) {
+        state.activeObstacles = state.activeObstacles
+          .map(o => ({ ...o, turnsLeft: o.turnsLeft - 1 }))
+          .filter(o => o.turnsLeft > 0);
+        normalizeGrid(state);
+      }
+
+      function checkGameOver(state) {
+        if (posEqual(state.agentA.position, state.goal)) {
+          state.gameOver = true; state.winner = 'A'; return true;
+        }
+        if (state.timeRemainingSeconds <= 0) {
+          state.gameOver = true; state.winner = 'B'; return true;
+        }
+        return false;
+      }
+
+      function appendLog(state, entry) {
+        state.logEntries.unshift(entry);
+        if (state.logEntries.length > 12) state.logEntries = state.logEntries.slice(0, 12);
+      }
+
+      function finishRound(state, roundSummary) {
+        state.currentTurn += 1;
+        expireObstacles(state);
+
+        // Token regeneration
+        if (state.currentTurn % CONFIG.AGENT_B_TOKEN_REGEN_INTERVAL === 0) {
+          state.agentB.obstacleTokens = Math.min(
+            state.agentB.obstacleTokens + 2, CONFIG.AGENT_B_TOKENS_START
+          );
+        }
+        if (state.currentTurn % CONFIG.AGENT_A_TOKEN_REGEN_INTERVAL === 0) {
+          state.agentA.obstacleTokens = Math.min(
+            state.agentA.obstacleTokens + 1, CONFIG.AGENT_A_TOKENS_START
+          );
+        }
+
+        appendLog(state, roundSummary);
+        checkGameOver(state);
+        state.phase = 'A';
+      }
+
+      function applyAgentAAction(state, action) {
+        if (!action) return state;
+        if (action.type === 'move' && action.to) {
+          const tile = state.grid[action.to.row][action.to.col];
+          const cost = moveCost(tile);
+          if (state.agentA.energy >= cost) {
+            state.agentA.energy = capEnergy(state.agentA.energy - cost, CONFIG.AGENT_A_ENERGY_START);
+            state.agentA.position = { row: action.to.row, col: action.to.col };
+          }
+        } else if (action.type === 'boost' && action.path && action.path.length) {
+          if (state.agentA.energy >= CONFIG.ENERGY_BOOST) {
+            const dest = action.path[Math.min(1, action.path.length - 1)];
+            state.agentA.energy = capEnergy(state.agentA.energy - CONFIG.ENERGY_BOOST, CONFIG.AGENT_A_ENERGY_START);
+            state.agentA.position = { row: dest.row, col: dest.col };
+          }
+        } else if (action.type === 'wait') {
+          state.agentA.energy = capEnergy(state.agentA.energy + CONFIG.ENERGY_WAIT_GAIN, CONFIG.AGENT_A_ENERGY_START);
+        } else if (action.type === 'removeObstacle' && action.target) {
+          if (
+            state.agentA.energy >= CONFIG.ENERGY_REMOVE_OBSTACLE &&
+            state.agentA.obstacleTokens >= CONFIG.TOKENS_REMOVE_COST &&
+            manhattan(state.agentA.position, action.target) === 1
+          ) {
+            const removed = removeObstacleAt(state, action.target.row, action.target.col);
+            if (removed) {
+              state.agentA.energy = capEnergy(state.agentA.energy - CONFIG.ENERGY_REMOVE_OBSTACLE, CONFIG.AGENT_A_ENERGY_START);
+              state.agentA.obstacleTokens -= CONFIG.TOKENS_REMOVE_COST;
+            }
+          }
+        }
+        state.lastActionA = action;
+        checkGameOver(state);
+        state.phase = 'B';
+        return state;
+      }
+
+      function addObstacle(obstacle, state) {
+        if (state.activeObstacles.length >= CONFIG.MAX_OBSTACLES) state.activeObstacles.shift();
+        state.activeObstacles.push(obstacle);
+        normalizeGrid(state);
+      }
+
+      function applyAgentBAction(state, action) {
+        if (!action) return state;
+        if (action.type === 'placeRoadblock' || action.type === 'placeTrafficJam') {
+          if (action.target) {
+            const isRoadblock = action.type === 'placeRoadblock';
+            const obstacle = {
+              type: isRoadblock ? 'roadblock' : 'trafficjam',
+              row: action.target.row,
+              col: action.target.col,
+              turnsLeft: isRoadblock ? CONFIG.ROADBLOCK_DURATION : CONFIG.TRAFFICJAM_DURATION,
+              placedAtTurn: state.currentTurn,
+            };
+            const cost = isRoadblock ? CONFIG.TOKENS_ROADBLOCK_COST : CONFIG.TOKENS_TRAFFICJAM_COST;
+            if (state.agentB.obstacleTokens >= cost) {
+              addObstacle(obstacle, state);
+              state.agentB.obstacleTokens -= cost;
+            }
+          }
+        } else if (action.type === 'reposition' && action.to) {
+          if (state.agentB.energy >= 1) {
+            state.agentB.energy = capEnergy(state.agentB.energy - 1, CONFIG.AGENT_B_ENERGY_START);
+            state.agentB.position = { row: action.to.row, col: action.to.col };
+          }
+        } else if (action.type === 'wait') {
+          state.agentB.energy = capEnergy(state.agentB.energy + CONFIG.ENERGY_WAIT_GAIN, CONFIG.AGENT_B_ENERGY_START);
+        }
+        state.lastActionB = action;
+        state.phase = 'A';
+        return state;
+      }
+
+      /* ═══════════════════════════════════════════
+         DELIVERY AI (Agent A — Minimax + A*)
+      ═══════════════════════════════════════════ */
+      function obstaclesOnPath(state, routeResult) {
+        const path = routeResult ? routeResult.path : null;
+        if (!path) return 0;
+        return path.filter(p => {
+          const t = state.grid[p.row][p.col];
+          return t === 'roadblock' || t === 'trafficjam';
+        }).length;
+      }
+
+      function minDistToRoute(pos, path) {
+        if (!path || !path.length) return 999;
+        let min = 999;
+        for (const cell of path) min = Math.min(min, manhattan(pos, cell));
+        return min;
+      }
+
+      function evaluate(state) {
+        const routeA = astar(state.agentA.position, state.goal, state.grid);
+        const distA = routeA?.cost ?? 999;
+        const pathA = routeA?.path ?? [];
+        const bThreatDist = minDistToRoute(state.agentB.position, pathA);
+        const obsCount = obstaclesOnPath(state, routeA);
+
+        let score = 0;
+        score -= distA * 3;
+        score += state.agentA.energy * 0.5;
+        score -= obsCount * 3;
+        score -= Math.max(0, 8 - bThreatDist) * 2;
+        score += state.timeRemainingSeconds * 0.08;
+        score -= state.agentA.obstacleTokens === 0 ? 3 : 0;
+        if (posEqual(state.agentA.position, state.goal)) score += 1000;
+        if (state.timeRemainingSeconds <= 0) score -= 1000;
+        return score;
+      }
+
+      function getLegalActionsA(state) {
+        const actions = [];
+        const route = astar(state.agentA.position, state.goal, state.grid);
+        const path = route?.path ?? iddfs(state.agentA.position, state.goal, state.grid) ?? [state.agentA.position];
+
+        if (state.agentA.energy > 0) {
+          for (const nb of getNeighbors(state.agentA.position, state.grid)) {
+            const cost = moveCost(nb.type);
+            if (state.agentA.energy >= cost || cost === 0) {
+              actions.push({ type: 'move', to: nb.pos });
+            }
+          }
+        }
+        if (state.agentA.energy >= CONFIG.ENERGY_BOOST && path.length >= 3) {
+          actions.push({ type: 'boost', path: [path[1], path[2]] });
+        }
+        if (state.agentA.energy >= CONFIG.ENERGY_REMOVE_OBSTACLE && state.agentA.obstacleTokens >= CONFIG.TOKENS_REMOVE_COST) {
+          const adj = [
+            { row: state.agentA.position.row - 1, col: state.agentA.position.col },
+            { row: state.agentA.position.row + 1, col: state.agentA.position.col },
+            { row: state.agentA.position.row, col: state.agentA.position.col - 1 },
+            { row: state.agentA.position.row, col: state.agentA.position.col + 1 },
+          ];
+          for (const t of adj) {
+            if (!withinBounds(t)) continue;
+            const type = state.grid[t.row][t.col];
+            if (type === 'roadblock' || type === 'trafficjam') actions.push({ type: 'removeObstacle', target: t });
+          }
+        }
+        actions.push({ type: 'wait' });
+        return actions;
+      }
+
+      function simulate(state, action, agent) {
+        const next = cloneState(state);
+        if (agent === 'A') applyAgentAAction(next, action);
+        else applyAgentBAction(next, action);
+        return next;
+      }
+
+      function minimax(state, depth, alpha, beta, isMaximizing, tracker) {
+        if (depth === 0 || state.gameOver) return evaluate(state);
+        if (isMaximizing) {
+          let max = -Infinity;
+          for (const action of getLegalActionsA(state)) {
+            const score = minimax(simulate(state, action, 'A'), depth - 1, alpha, beta, false, tracker);
+            max = Math.max(max, score);
+            alpha = Math.max(alpha, score);
+            if (beta <= alpha) { tracker.count++; break; }
+          }
+          return max;
+        }
+        let min = Infinity;
+        for (const action of getLegalActionsB(state)) {
+          const score = minimax(simulate(state, action, 'B'), depth - 1, alpha, beta, true, tracker);
+          min = Math.min(min, score);
+          beta = Math.min(beta, score);
+          if (beta <= alpha) { tracker.count++; break; }
+        }
+        return min;
+      }
+
+      function describeActionA(action) {
+        if (!action) return 'No action';
+        if (action.type === 'move') return `Move→(${action.to.row},${action.to.col})`;
+        if (action.type === 'boost') return `Boost→(${action.path[1].row},${action.path[1].col})`;
+        if (action.type === 'removeObstacle') return `Clear→(${action.target.row},${action.target.col})`;
+        return 'Wait (recover)';
+      }
+
+      function agentADecide(state) {
+        const route = astar(state.agentA.position, state.goal, state.grid);
+        const fallbackPath = route?.path ?? iddfs(state.agentA.position, state.goal, state.grid);
+        const legalActions = getLegalActionsA(state);
+        const tracker = { count: 0 };
+        let bestAction = legalActions[0];
+        let bestScore = -Infinity;
+        for (const action of legalActions) {
+          const projected = simulate(state, action, 'A');
+          const score = minimax(projected, CONFIG.MINIMAX_DEPTH - 1, -Infinity, Infinity, false, tracker);
+          if (score > bestScore) { bestScore = score; bestAction = action; }
+        }
+        return {
+          action: bestAction,
+          reasoning: `${describeActionA(bestAction)} | score=${bestScore.toFixed(1)} | ${route ? 'A*' : 'IDDFS'}`,
+          path: fallbackPath ?? [state.agentA.position],
+          aStarCost: route?.cost ?? (fallbackPath ? fallbackPath.length - 1 : 999),
+          prunedBranches: tracker.count,
+        };
+      }
+
+      /* ═══════════════════════════════════════════
+         OBSTACLE AI (Agent B — Fuzzy Logic + Lookahead)
+      ═══════════════════════════════════════════ */
+      function triangle(x, a, b, c) {
+        if (x <= a || x >= c) return 0;
+        if (x === b) return 1;
+        return x < b ? (x - a) / (b - a) : (c - x) / (c - b);
+      }
+      function trapezoid(x, a, b, c, d) {
+        if (x < a || x > d) return 0;
+        if (x >= b && x <= c) return 1;
+        return x < b ? (b === a ? 1 : (x - a) / (b - a)) : (d === c ? 1 : (d - x) / (d - c));
+      }
+
+      function fuzzifyDistance(dist) {
+        return {
+          near: trapezoid(dist, 0, 0, 3, 5),
+          medium: triangle(dist, 3, 6, 9),
+          far: trapezoid(dist, 7, 9, 12, 12),
+        };
+      }
+      function fuzzifyTime(secs) {
+        return {
+          low: trapezoid(secs, 0, 0, 30, 50),
+          medium: triangle(secs, 30, 60, 90),
+          high: trapezoid(secs, 70, 90, 120, 120),
+        };
+      }
+      function fuzzifyEnergy(energy) {
+        return {
+          low: trapezoid(energy, 0, 0, 5, 9),
+          medium: triangle(energy, 5, 12, 16),
+          high: trapezoid(energy, 12, 16, 20, 20),
+        };
+      }
+
+      function applyRules(dist, time, energy, pressure) {
+        return [
+          { label: 'VeryHigh', strength: Math.min(dist.near, time.low) },
+          { label: 'VeryHigh', strength: Math.min(dist.near, pressure.low) },
+          { label: 'High',     strength: Math.min(dist.near, time.medium) },
+          { label: 'High',     strength: Math.min(dist.medium, time.low) },
+          { label: 'High',     strength: pressure.low },
+          { label: 'Medium',   strength: Math.min(dist.near, time.high) },
+          { label: 'Medium',   strength: Math.min(dist.medium, time.medium) },
+          { label: 'Low',      strength: Math.min(dist.medium, energy.low) },
+          { label: 'Low',      strength: Math.min(dist.far, time.medium) },
+          { label: 'VeryLow',  strength: Math.min(dist.far, time.high) },
+        ];
+      }
+
+      function defuzzify(rules) {
+        const centers = { VeryHigh: 0.9, High: 0.7, Medium: 0.5, Low: 0.3, VeryLow: 0.1 };
+        let num = 0, den = 0;
+        for (const r of rules) { num += centers[r.label] * r.strength; den += r.strength; }
+        return den === 0 ? 0.5 : num / den;
+      }
+
+      function getRouteMidpoint(state) {
+        const route = astar(state.agentA.position, state.goal, state.grid)?.path ?? [];
+        if (route.length <= 1) return state.agentA.position;
+        return route[Math.floor(route.length / 2)];
+      }
+
+      /* Impact-based placement: pick cell that maximally increases A's route cost */
+      function getBestObstaclePlacement(state, obstacleType) {
+        const routeResult = astar(state.agentA.position, state.goal, state.grid);
+        const route = routeResult?.path ?? iddfs(state.agentA.position, state.goal, state.grid) ?? [];
+        const currentCost = routeResult?.cost ?? 0;
+        const tileType = obstacleType === 'roadblock' ? 'roadblock' : 'trafficjam';
+
+        const candidates = [];
+        for (const cell of route.slice(1)) {
+          if (manhattan(state.agentB.position, cell) > CONFIG.AGENT_B_PLACEMENT_RANGE) continue;
+          const tile = state.grid[cell.row][cell.col];
+          if (tile === 'wall' || tile === 'roadblock' || tile === 'trafficjam') continue;
+          if (posEqual(cell, state.agentA.position) || posEqual(cell, state.goal) ||
+              posEqual(cell, state.start) || posEqual(cell, state.agentB.position)) continue;
+
+          // Simulate placing obstacle and measure route cost impact
+          const simGrid = cloneGrid(state.grid);
+          simGrid[cell.row][cell.col] = tileType;
+          const newRoute = astar(state.agentA.position, state.goal, simGrid);
+          const newCost = newRoute?.cost ?? 999;
+          const impact = newCost - currentCost;
+          candidates.push({ pos: cell, value: impact });
+        }
+
+        // Fallback: neighbors of A's current position within range
+        if (!candidates.length) {
+          for (const nb of getNeighbors(state.agentA.position, state.grid)) {
+            if (manhattan(state.agentB.position, nb.pos) <= CONFIG.AGENT_B_PLACEMENT_RANGE) {
+              candidates.push({ pos: nb.pos, value: 1 });
+            }
+          }
+        }
+
+        candidates.sort((a, b) => b.value - a.value);
+        return candidates[0]?.pos ?? null;
+      }
+
+      function getLegalActionsB(state) {
+        const actions = [];
+        if (state.agentB.obstacleTokens >= CONFIG.TOKENS_ROADBLOCK_COST) {
+          const target = getBestObstaclePlacement(state, 'roadblock');
+          if (target) actions.push({ type: 'placeRoadblock', target });
+        }
+        if (state.agentB.obstacleTokens >= CONFIG.TOKENS_TRAFFICJAM_COST) {
+          const target = getBestObstaclePlacement(state, 'trafficjam');
+          if (target) actions.push({ type: 'placeTrafficJam', target });
+        }
+        if (state.agentB.energy >= 1) {
+          const interceptTarget = getRouteMidpoint(state);
+          const options = getNeighbors(state.agentB.position, state.baseGrid)
+            .sort((l, r) => manhattan(l.pos, interceptTarget) - manhattan(r.pos, interceptTarget));
+          if (options[0]) actions.push({ type: 'reposition', to: options[0].pos });
+        }
+        actions.push({ type: 'wait' });
+        return actions;
+      }
+
+      function agentBDecide(state) {
+        const distance = manhattan(state.agentA.position, state.goal);
+        const dist     = fuzzifyDistance(distance);
+        const time     = fuzzifyTime(state.timeRemainingSeconds);
+        const energy   = fuzzifyEnergy(state.agentA.energy);
+        const routeA   = astar(state.agentA.position, state.goal, state.grid);
+        const pressVal = obstaclesOnPath(state, routeA);
+        const pressure = { low: pressVal === 0 ? 1 : 0, high: pressVal >= 1 ? 1 : 0 };
+        const rules    = applyRules(dist, time, energy, pressure);
+        const urgency  = defuzzify(rules);
+        const legal    = getLegalActionsB(state);
+        const pathA    = routeA?.path ?? [];
+        const bDistToRoute = minDistToRoute(state.agentB.position, pathA);
+        const bOutOfRange  = bDistToRoute > CONFIG.AGENT_B_PLACEMENT_RANGE;
+
+        let action = legal.find(i => i.type === 'wait');
+
+        if (bOutOfRange && urgency >= 0.35) {
+          action = legal.find(i => i.type === 'reposition') ?? action;
+        } else if (urgency >= 0.78) {
+          action = legal.find(i => i.type === 'placeRoadblock')
+                ?? legal.find(i => i.type === 'placeTrafficJam')
+                ?? action;
+        } else if (urgency >= 0.58) {
+          action = legal.find(i => i.type === 'placeTrafficJam')
+                ?? legal.find(i => i.type === 'placeRoadblock')
+                ?? action;
+        } else if (urgency >= 0.38) {
+          action = legal.find(i => i.type === 'reposition') ?? action;
+        }
+
+        return {
+          action,
+          urgency,
+          fuzzyValues: { dist, time, energy, pressure, rules },
+          reasoning: `Urgency=${urgency.toFixed(2)} bDist=${bDistToRoute} → ${action.type}`,
+        };
+      }
+
+      /* ═══════════════════════════════════════════
+         UI RENDERER
+      ═══════════════════════════════════════════ */
+      const UI = { cells: [], elements: {} };
+
+      function cacheUiElements() {
+        UI.elements = {
+          grid:         document.getElementById('grid'),
+          turnInfo:     document.getElementById('turn-info'),
+          panelA:       document.getElementById('panel-a-body'),
+          panelB:       document.getElementById('panel-b-body'),
+          log:          document.getElementById('decision-log'),
+          overlay:      document.getElementById('overlay'),
+          overlayTitle: document.getElementById('overlay-title'),
+          overlayText:  document.getElementById('overlay-text'),
+          overlayNewMap:document.getElementById('overlay-newmap'),
+          speed:        document.getElementById('speed-slider'),
+          startBtn:     document.getElementById('start-button'),
+          newMapBtn:    document.getElementById('newmap-button'),
+          timerText:    document.getElementById('timer-text'),
+          timerBar:     document.getElementById('timer-bar'),
+        };
+      }
+
+      function ensureGrid(state) {
+        if (UI.cells.length) return;
+        for (let r = 0; r < state.grid.length; r++) {
+          for (let c = 0; c < state.grid[r].length; c++) {
+            const cell = document.createElement('div');
+            cell.className = 'cell';
+            cell.dataset.row = r;
+            cell.dataset.col = c;
+            UI.elements.grid.appendChild(cell);
+            UI.cells.push(cell);
+          }
+        }
+      }
+
+      function renderGrid(state) {
+        ensureGrid(state);
+        for (const cell of UI.cells) {
+          const row = Number(cell.dataset.row);
+          const col = Number(cell.dataset.col);
+          const type = state.grid[row][col];
+          cell.className = `cell cell-${type}`;
+          cell.innerHTML = '';
+
+          // Obstacle turn badge
+          if (type === 'roadblock' || type === 'trafficjam') {
+            const obs = state.activeObstacles.find(o => o.row === row && o.col === col);
+            if (obs) {
+              const badge = document.createElement('span');
+              badge.className = 'obs-badge';
+              badge.textContent = obs.turnsLeft;
+              cell.appendChild(badge);
+            }
+          }
+
+          if (state.agentA.position.row === row && state.agentA.position.col === col) {
+            const dot = document.createElement('span');
+            dot.className = 'agent agent-a';
+            dot.textContent = 'A';
+            cell.appendChild(dot);
+          } else if (state.agentB.position.row === row && state.agentB.position.col === col) {
+            const dot = document.createElement('span');
+            dot.className = 'agent agent-b';
+            dot.textContent = 'B';
+            cell.appendChild(dot);
+          }
+        }
+      }
+
+      function bar(label, value, max, cls) {
+        const pct = Math.max(0, Math.min(100, (value / max) * 100));
+        return `<div class="metric">
+          <div class="metric-head"><span>${label}</span><span>${value} / ${max}</span></div>
+          <div class="meter"><div class="meter-fill ${cls}" style="width:${pct}%"></div></div>
+        </div>`;
+      }
+
+      function renderTimerBar(state) {
+        const pct = Math.max(0, state.timeRemainingSeconds / CONFIG.GAME_TIME_SECONDS);
+        const mins = Math.floor(state.timeRemainingSeconds / 60);
+        const secs = state.timeRemainingSeconds % 60;
+        UI.elements.timerText.textContent = `${mins}:${String(secs).padStart(2, '0')}`;
+        UI.elements.timerBar.style.width = `${pct * 100}%`;
+        const color = pct > 0.5 ? 'var(--timer-high)' : pct > 0.25 ? 'var(--timer-mid)' : 'var(--timer-low)';
+        UI.elements.timerBar.style.background = color;
+        UI.elements.timerText.style.color = color;
+      }
+
+      function renderPanels(state) {
+        UI.elements.turnInfo.textContent = `Turn: ${state.currentTurn} | Phase: Agent ${state.phase}`;
+        UI.elements.panelA.innerHTML =
+          bar('Energy', state.agentA.energy, CONFIG.AGENT_A_ENERGY_START, 'energy') +
+          bar('Tokens', state.agentA.obstacleTokens, CONFIG.AGENT_A_TOKENS_START, 'tokens') +
+          `<div class="info-row"><span>Action</span><strong>${state.lastActionA?.type ?? 'Pending'}</strong></div>
+           <div class="info-row"><span>Minimax</span><strong>depth=${CONFIG.MINIMAX_DEPTH} cuts=${state.prunedBranches}</strong></div>
+           <div class="info-row"><span>A* cost</span><strong>${state.aStarCost}</strong></div>`;
+
+        const fz = state.fuzzyValues;
+        UI.elements.panelB.innerHTML =
+          bar('Energy', state.agentB.energy, CONFIG.AGENT_B_ENERGY_START, 'energy') +
+          bar('Tokens', state.agentB.obstacleTokens, CONFIG.AGENT_B_TOKENS_START, 'tokens') +
+          `<div class="info-row"><span>Action</span><strong>${state.lastActionB?.type ?? 'Pending'}</strong></div>
+           <div class="info-row"><span>Urgency</span><strong>${((fz.urgency ?? 0)).toFixed(2)}</strong></div>
+           <div class="info-grid">
+             <span>Near ${Number(fz.dist?.near ?? 0).toFixed(2)}</span>
+             <span>Time ${Number(fz.time?.low ?? 0).toFixed(2)}</span>
+             <span>Energy ${Number(fz.energy?.low ?? 0).toFixed(2)}</span>
+             <span>Pressure ${Number(fz.pressure?.high ?? 0).toFixed(2)}</span>
+           </div>`;
+      }
+
+      function renderLog(state) {
+        UI.elements.log.innerHTML = '';
+        for (const entry of state.logEntries) {
+          const item = document.createElement('div');
+          const isA = entry.includes('-A]');
+          item.className = `log-entry ${isA ? 'log-a' : 'log-b'}`;
+          item.textContent = entry;
+          UI.elements.log.appendChild(item);
+        }
+      }
+
+      function renderOverlay(state) {
+        if (!state.gameOver) { UI.elements.overlay.hidden = true; return; }
+        UI.elements.overlay.hidden = false;
+        const aWon = state.winner === 'A';
+        UI.elements.overlayTitle.className = aWon ? 'winner-a' : 'winner-b';
+        UI.elements.overlayTitle.textContent = aWon ? '🎉 Package Delivered!' : '⏰ Time Ran Out!';
+        UI.elements.overlayText.textContent = aWon
+          ? 'Agent A reached the goal in time. Press New Map to try a different route.'
+          : 'Agent B held off Agent A until the clock hit zero. Press New Map for a new challenge.';
+      }
+
+      function renderAll(state) {
+        renderGrid(state);
+        renderPanels(state);
+        renderTimerBar(state);
+        renderLog(state);
+        renderOverlay(state);
+      }
+
+      /* ═══════════════════════════════════════════
+         GAME LOOP
+      ═══════════════════════════════════════════ */
+      const GameRuntime = { state: null, timerId: null, clockId: null, interval: CONFIG.TURN_INTERVAL_MS, running: false };
+
+      function clockTick() {
+        const state = GameRuntime.state;
+        if (!state || state.gameOver) { stopClock(); return; }
+        state.timeRemainingSeconds = Math.max(0, state.timeRemainingSeconds - 1);
+        renderTimerBar(state);
+        if (state.timeRemainingSeconds <= 0) {
+          state.gameOver = true;
+          state.winner = 'B';
+          stopGame();
+          renderAll(state);
+        }
+      }
+
+      function startClock() {
+        if (GameRuntime.clockId) return;
+        GameRuntime.clockId = window.setInterval(clockTick, 1000);
+      }
+      function stopClock() {
+        if (GameRuntime.clockId) { window.clearInterval(GameRuntime.clockId); GameRuntime.clockId = null; }
+      }
+
+      function runTurn() {
+        const state = GameRuntime.state;
+        if (!state || state.gameOver) { stopGame(); return; }
+
+        state.phase = 'A';
+        const decisionA = agentADecide(state);
+        state.prunedBranches = decisionA.prunedBranches;
+        state.aStarCost = decisionA.aStarCost;
+        applyAgentAAction(state, decisionA.action);
+        const summaryA = `[T${state.currentTurn + 1}-A] ${decisionA.reasoning}. E=${state.agentA.energy} Tk=${state.agentA.obstacleTokens}`;
+
+        if (state.gameOver) {
+          appendLog(state, summaryA);
+          renderAll(state);
+          stopGame();
+          return;
+        }
+
+        state.phase = 'B';
+        const decisionB = agentBDecide(state);
+        state.fuzzyValues = { ...decisionB.fuzzyValues, urgency: decisionB.urgency };
+        applyAgentBAction(state, decisionB.action);
+        const summaryB = `[T${state.currentTurn + 1}-B] ${decisionB.reasoning}. Tk=${state.agentB.obstacleTokens}`;
+
+        finishRound(state, summaryA);
+        appendLog(state, summaryB);
+        renderAll(state);
+        if (state.gameOver) stopGame();
+      }
+
+      function startGame() {
+        if (!GameRuntime.state) GameRuntime.state = initGameState();
+        renderAll(GameRuntime.state);
+        if (GameRuntime.running) return;
+        GameRuntime.running = true;
+        GameRuntime.timerId = window.setInterval(runTurn, GameRuntime.interval);
+        startClock();
+      }
+
+      function stopGame() {
+        if (GameRuntime.timerId) { window.clearInterval(GameRuntime.timerId); GameRuntime.timerId = null; }
+        stopClock();
+        GameRuntime.running = false;
+      }
+
+      function newMapGame() {
+        stopGame();
+        UI.elements.overlay.hidden = true;
+        GameRuntime.state = initGameState();
+        renderAll(GameRuntime.state);
+      }
+
+      function setSpeed(value) {
+        const n = Number(value);
+        GameRuntime.interval = Math.max(120, 1400 - n * 120);
+        if (GameRuntime.running) { stopGame(); startGame(); }
+      }
+
+      function bootGame() {
+        cacheUiElements();
+        GameRuntime.state = initGameState();
+        renderAll(GameRuntime.state);
+        UI.elements.startBtn.addEventListener('click', startGame);
+        UI.elements.newMapBtn.addEventListener('click', newMapGame);
+        UI.elements.overlayNewMap.addEventListener('click', newMapGame);
+        UI.elements.speed.addEventListener('input', e => setSpeed(e.target.value));
+      }
+
+      window.addEventListener('DOMContentLoaded', bootGame);
+    </script>
+  </body>
+</html>
