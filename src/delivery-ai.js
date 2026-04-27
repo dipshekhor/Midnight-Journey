@@ -68,6 +68,27 @@ function obstaclesOnPath(state, pathResult) {
   return count;
 }
 
+function recentPositionPenalty(state) {
+  const recent = state.agentA.recentPositions ?? [];
+  if (recent.length < 2) return 0;
+
+  const current = state.agentA.position;
+  let penalty = 0;
+  for (let index = 0; index < recent.length - 1; index += 1) {
+    if (posEqual(recent[index], current)) {
+      penalty += 1.25;
+    }
+  }
+
+  const previous = recent[recent.length - 2];
+  const twoBack = recent[recent.length - 3];
+  if (previous && twoBack && posEqual(twoBack, current) && !posEqual(previous, current)) {
+    penalty += 3;
+  }
+
+  return penalty;
+}
+
 function evaluate(state) {
   const distA = astar(state.agentA.position, state.goal, state.grid)?.cost ?? 999;
   const distB = astar(state.agentB.position, state.goal, state.grid)?.cost ?? 999;
@@ -75,6 +96,7 @@ function evaluate(state) {
   score += (distB - distA) * 3;
   score += state.agentA.energy * 0.5;
   score -= obstaclesOnPath(state, astar(state.agentA.position, state.goal, state.grid)) * 2.5;
+  score -= recentPositionPenalty(state);
   score += state.turnsRemaining * 0.2;
   score -= state.agentA.obstacleTokens === 0 ? 2 : 0;
   if (posEqual(state.agentA.position, state.goal)) score += 1000;
@@ -179,6 +201,22 @@ function describeActionA(action) {
   return "Wait";
 }
 
+function actionTieBreakScore(action, state, routePath) {
+  if (!action) return -Infinity;
+  if (action.type === "move" && action.to) {
+    const routeIndex = routePath.findIndex((cell) => posEqual(cell, action.to));
+    const routeBonus = routeIndex === -1 ? 0 : Math.max(0, 5 - routeIndex);
+    return 30 + routeBonus - moveCost(state.grid[action.to.row][action.to.col]);
+  }
+  if (action.type === "boost" && Array.isArray(action.path) && action.path[1]) {
+    return 40;
+  }
+  if (action.type === "removeObstacle") {
+    return 20;
+  }
+  return 0;
+}
+
 function agentADecide(state) {
   const route = astar(state.agentA.position, state.goal, state.grid);
   const fallbackPath = route?.path ?? iddfs(state.agentA.position, state.goal, state.grid);
@@ -186,11 +224,16 @@ function agentADecide(state) {
   const tracker = { count: 0 };
   let bestAction = legalActions[0];
   let bestScore = -Infinity;
+  const routePath = fallbackPath ?? [];
 
   for (const action of legalActions) {
     const projected = simulate(state, action, "A");
     const score = minimax(projected, CONFIG.MINIMAX_DEPTH - 1, -Infinity, Infinity, false, tracker);
-    if (score > bestScore) {
+    const isBetter =
+      score > bestScore ||
+      (score === bestScore &&
+        actionTieBreakScore(action, state, routePath) > actionTieBreakScore(bestAction, state, routePath));
+    if (isBetter) {
       bestScore = score;
       bestAction = action;
     }
@@ -212,10 +255,12 @@ if (typeof window !== "undefined") {
     dls,
     iddfs,
     obstaclesOnPath,
+    recentPositionPenalty,
     evaluate,
     getLegalActionsA,
     simulate,
     minimax,
+    actionTieBreakScore,
     agentADecide
   });
 }
@@ -227,10 +272,12 @@ if (typeof module !== "undefined") {
     dls,
     iddfs,
     obstaclesOnPath,
+    recentPositionPenalty,
     evaluate,
     getLegalActionsA,
     simulate,
     minimax,
+    actionTieBreakScore,
     agentADecide
   };
 }

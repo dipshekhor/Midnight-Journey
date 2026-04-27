@@ -1,315 +1,334 @@
 # The Midnight Delivery Gameplay Guide
 
-This file explains the gameplay flow of **The Midnight Delivery** step by step.
+This document describes what the current `src/` implementation actually does each round.
 
-## 1. Goal of the Game
+## 1. Objective
 
-The game is a turn-based AI contest between two agents on a **12 x 12 city grid**.
+- Agent A tries to reach the goal tile before the round counter reaches `0`.
+- Agent B does not try to deliver anything. Its only job is to delay Agent A by placing obstacles or moving into a better blocking position.
+- The game ends immediately when:
+  - Agent A stands on the goal, or
+  - `turnsRemaining` becomes `0`, which gives the win to Agent B.
 
-- **Agent A (Delivery AI)** tries to carry the package from the **start cell** to the **goal cell**.
-- **Agent B (Obstacle AI)** tries to stop or delay Agent A until the timer runs out.
+## 2. Board Setup
 
-The game ends when:
+The board is a `12 x 12` grid.
 
-- Agent A reaches the goal, or
-- the total turn limit reaches zero.
+- `start` is fixed at `(1, 1)`.
+- `goal` is fixed at `(10, 10)`.
+- Agent A starts on `start`.
+- Agent B starts at `(11, 11)`, the bottom-right corner.
 
-## 2. Grid Setup
+The generated base map contains:
 
-At the start of a new game:
+- `empty`: normal road
+- `slow`: passable, but moving into it costs more energy
+- `fast`: passable, but in the current `src/` code it costs the same as `empty`
+- `wall`: permanent impassable tile
 
-1. A random 12 x 12 grid is generated.
-2. The map contains different cell types:
-   - `empty`: normal road
-   - `slow`: congested road
-   - `fast`: favorable road
-   - `wall`: impassable building
-   - `roadblock`: obstacle placed by Agent B
-   - `trafficjam`: penalty obstacle placed by Agent B
-   - `start`: Agent A spawn point
-   - `goal`: destination
-3. The game validates that a path exists from start to goal before play begins.
+Before play starts, the map generator keeps retrying until there is at least one path from start to goal.
 
-## 3. Initial State
+## 3. Tile Meaning
 
-When the game starts:
+### Slow Zone
 
-- Agent A begins at the `start` cell.
-- Agent B begins near the opposite side of the grid.
-- Agent A starts with:
-  - `20` energy
-  - `3` obstacle-removal tokens
-- Agent B starts with:
-  - `15` energy
-  - `5` obstacle tokens
-- The game timer starts at `60` rounds.
+- A slow zone is passable.
+- If Agent A moves into it, the move costs `2` energy instead of `1`.
+- Slow zones are part of the original generated map. Agent B does not create them.
 
-## 4. Turn Structure
+### Fast Lane
 
-Each round has three parts:
+- A fast lane is passable.
+- In the current `src/mapengine.js` and `src/delivery-ai.js` implementation, moving into `fast` still costs `1`, the same as `empty`.
+- That means fast lanes currently do not provide a true movement discount. They are visually distinct, but not mechanically faster in this codepath.
 
-1. **Agent A half-turn**
-2. **Agent B half-turn**
-3. **End-of-round update**
+### Traffic Jam
 
-This continues until one side wins.
+- A traffic jam is a temporary obstacle placed by Agent B.
+- It is still passable.
+- If Agent A moves into it, that move costs `3` energy.
+- It lasts `8` rounds unless it expires earlier because of FIFO removal.
 
-## 5. Agent A Half-Turn
+### Red Block
 
-Agent A acts first in every round.
+- The red block in the UI is a `roadblock`.
+- It is temporary and placed by Agent B.
+- It is not passable at all. Pathfinding treats it the same way it treats a wall.
+- It lasts `5` rounds unless it is removed first.
 
-### Step A1: Find the best path
+### Wall
 
-Agent A first tries to compute the best route from its current position to the goal.
+- A wall is part of the generated map.
+- It is permanent during the run.
+- Neither agent can move through it.
+- Agent A cannot remove walls. It can only remove temporary obstacles.
 
-- It uses **A\*** to search for the lowest-cost route.
-- If A\* fails because the path is blocked, it uses **IDDFS** as a fallback replanning method.
+## 4. Round Structure
 
-### Step A2: Generate possible actions
+Every round follows this exact order:
 
-Agent A checks all legal actions it can currently perform. These may include:
+1. Agent A decides.
+2. Agent A acts.
+3. If Agent A reaches the goal, the game ends immediately.
+4. Agent B decides.
+5. Agent B acts.
+6. End-of-round cleanup runs.
+7. The next round starts if nobody has won.
 
-- `Move`
-- `Boost`
-- `Wait`
-- `RemoveObstacle`
+## 5. What Agent A Does Each Round
 
-### Step A3: Evaluate actions with Minimax
+### Step A1: Compute a route
 
-Agent A then predicts the likely response from Agent B.
+Agent A first tries to find a route from its current position to the goal.
 
-1. It simulates each possible action.
-2. It runs **Minimax with Alpha-Beta Pruning** to score the future outcomes.
-3. It chooses the action with the best score.
+- It uses A* first.
+- If A* fails, it falls back to IDDFS.
+- The route is used both for movement choices and for minimax evaluation.
+
+### Step A2: Build legal actions
+
+Agent A can generate these actions:
+
+- `move`: move one tile to an adjacent passable cell
+- `boost`: jump two steps along the chosen route
+- `removeObstacle`: remove one adjacent `roadblock` or `trafficjam`
+- `wait`: recover energy
+
+Restrictions:
+
+- Agent A can only move if it has enough energy for the destination tile.
+- Agent A can only boost if it has at least `4` energy and the route has at least two future steps.
+- Agent A can only remove an obstacle if:
+  - the obstacle is adjacent,
+  - Agent A has at least `2` energy,
+  - Agent A has at least `2` obstacle tokens.
+
+### Step A3: Score actions with minimax
+
+For each legal action:
+
+1. Agent A simulates taking that action.
+2. It runs minimax with alpha-beta pruning to depth `3`.
+3. It assumes Agent B will choose the reply that hurts Agent A the most.
+4. It keeps the action with the highest score.
+
+The evaluation favors:
+
+- shorter A-to-goal path cost
+- more Agent A energy
+- fewer obstacles on Agent A's current route
+- more turns remaining
 
 ### Step A4: Execute the chosen action
 
-After a decision is made, Agent A performs one action:
+Action effects:
 
-- **Move**: move one cell to a legal adjacent cell
-- **Boost**: move two cells along the current best path
-- **Wait**: recover energy
-- **RemoveObstacle**: clear an adjacent `roadblock` or `trafficjam`
+- `move`:
+  - `empty` costs `1`
+  - `fast` costs `1`
+  - `slow` costs `2`
+  - `trafficjam` costs `3`
+- `boost`:
+  - costs `4`
+  - moves Agent A to the second step in the planned boost path
+- `wait`:
+  - restores `3` energy, capped at the starting max
+- `removeObstacle`:
+  - removes one adjacent `roadblock` or `trafficjam`
+  - costs `2` energy
+  - costs `2` Agent A tokens
 
-### Step A5: Check for immediate win
+### Step A5: Check win condition
 
-If Agent A reaches the `goal` cell after its move, the game ends immediately and **Agent A wins**.
+If Agent A's new position equals the goal tile, the game ends and Agent A wins immediately. Agent B does not get a turn after that.
 
-## 6. Agent B Half-Turn
+## 6. What Agent B Does Each Round
 
-If Agent A has not already won, Agent B takes its turn.
+### Why Agent B moves
+
+Agent B can only place obstacles within Manhattan distance `4` of its own position.
+
+Because of that range limit, Agent B cannot always affect Agent A's route from where it currently stands. When its urgency is moderate, it may choose `reposition` so that future obstacle placements can reach Agent A's path.
+
+In other words, Agent B moves to get into obstacle-placement range, not to reach the goal for its own sake.
+
+### Why Agent B does not always place obstacles immediately
+
+Agent B is not coded to spam obstacles every turn.
+
+Its logic is:
+
+1. measure how dangerous Agent A currently is
+2. convert that into an urgency score
+3. choose between placing, repositioning, or waiting
+
+That means Agent B can have a legal obstacle placement available and still choose not to use it yet.
+
+The main reason is the urgency thresholds in the decision code:
+
+- urgency `>= 0.8`: prefer `placeRoadblock`
+- urgency `>= 0.6`: prefer `placeTrafficJam`
+- urgency `>= 0.4`: prefer `reposition`
+- below `0.4`: `wait`
+
+So when Agent A is still far from the goal, Agent B often does not see the situation as urgent enough to spend tokens. In those states it usually moves closer or waits.
+
+### Why Agent B usually becomes more aggressive near the goal
+
+The fuzzy rules make urgency higher when:
+
+- Agent A is near the goal
+- time is getting low
+- there is not already enough obstacle pressure on Agent A's route
+
+The fuzzy rules make urgency lower when:
+
+- Agent A is still far from the goal
+- there is still plenty of time left
+- Agent B already has at least one obstacle on Agent A's current route
+
+So the current design intentionally makes Agent B more conservative early and more aggressive late.
 
 ### Step B1: Measure the situation
 
-Agent B evaluates the board using fuzzy-logic input variables:
+Agent B calculates:
 
-- Agent A distance to goal
-- Time remaining
-- Agent A energy
-- Path pressure
+- Agent A's Manhattan distance to the goal
+- turns remaining
+- Agent A's energy
+- path pressure
 
-Path pressure means how much obstacle pressure is already affecting Agent A's route.
+`path pressure` means how many `roadblock` or `trafficjam` tiles are already sitting on Agent A's current A* route.
 
-### Step B2: Fuzzify the inputs
+### Step B2: Convert values to fuzzy labels
 
-Each input is converted into fuzzy labels such as:
+Agent B converts the raw values into fuzzy sets such as:
 
-- distance: `Near`, `Medium`, `Far`
-- time: `Low`, `Medium`, `High`
-- energy: `Low`, `Medium`, `High`
-- pressure: `Low`, `High`
+- distance: `near`, `medium`, `far`
+- time: `low`, `medium`, `high`
+- energy: `low`, `medium`, `high`
+- pressure: `low`, `high`
 
 ### Step B3: Apply fuzzy rules
 
-Agent B runs the rule base to estimate urgency.
+The rules produce an urgency score.
 
-Example idea:
+Examples from the code:
 
-- If Agent A is near the goal and time is low, urgency becomes very high.
-- If Agent A is far and time is high, urgency becomes low.
+- if Agent A is near the goal and time is low, urgency becomes very high
+- if Agent A is far and time is high, urgency becomes very low
+- if there is already obstacle pressure on the path, urgency is reduced
+- if Agent A is near and path pressure is low, urgency becomes very high
 
-### Step B4: Defuzzify to a single urgency value
+### Step B4: Build legal actions
 
-The fuzzy rule results are combined into one urgency score between `0.0` and `1.0`.
+Agent B may be able to:
 
-### Step B5: Choose an action
+- `placeRoadblock`
+- `placeTrafficJam`
+- `reposition`
+- `wait`
 
-Based on urgency and available resources, Agent B chooses one action:
+Placement logic:
 
-- `PlaceRoadblock`
-- `PlaceTrafficJam`
-- `Reposition`
-- `Wait`
+- Agent B looks at Agent A's current route.
+- It tries to place the obstacle on a route cell within range `4`.
+- It refuses to place on:
+  - walls
+  - existing obstacles
+  - start
+  - goal
+  - Agent A's tile
+  - Agent B's tile
 
-Typical behavior:
+If there is no good route cell in range, it falls back to a neighbor of Agent A that is within placement range.
 
-- very high urgency: place a roadblock
-- high urgency: place a traffic jam
-- medium urgency: reposition closer to the route
-- low urgency: wait and recover energy
+### Step B5: Choose the action
 
-### Step B6: Execute the action
+The current thresholds are:
 
-Agent B then performs the selected action:
+- urgency `>= 0.8`: prefer `placeRoadblock`
+- urgency `>= 0.6`: prefer `placeTrafficJam`
+- urgency `>= 0.4`: prefer `reposition`
+- otherwise: `wait`
 
-- **PlaceRoadblock**: places an impassable obstacle
-- **PlaceTrafficJam**: places a costly obstacle
-- **Reposition**: moves one cell
-- **Wait**: recovers energy
+If the preferred action is unavailable because of token shortage or no valid target, Agent B falls back to whatever legal option exists, often `wait`.
 
-## 7. End-of-Round Update
+### Step B6: Reposition behavior
 
-After both agents act, the game performs round cleanup.
+When Agent B repositions:
 
-### Step C1: Increase round count
+- it spends `1` energy
+- it moves exactly one tile
+- it chooses the adjacent passable tile that minimizes Manhattan distance to Agent A
 
-- `currentTurn` increases by `1`
-- `turnsRemaining` decreases by `1`
+Important detail:
 
-### Step C2: Decrease obstacle duration
+- the movement search for Agent B uses `baseGrid`, not the live obstacle grid
+- that means Agent B ignores temporary `roadblock` and `trafficjam` tiles while choosing its reposition step
+- it still cannot move through `wall`, because walls exist in both grids
 
-Every active obstacle loses one turn of lifetime.
+## 7. End-of-Round Cleanup
 
-### Step C3: Remove expired obstacles
+After both agents act:
 
-If an obstacle reaches zero remaining turns, it is removed from the grid.
+1. `currentTurn` increases by `1`
+2. `turnsRemaining` decreases by `1`
+3. every active obstacle loses `1` turn of duration
+4. expired obstacles are removed
+5. the round summary is added to the log
+6. the game checks whether time has run out
 
-### Step C4: Enforce FIFO obstacle queue
+## 8. Obstacle Queue and Expiry
 
-Agent B can only keep **3 active obstacles** at once.
+Agent B can keep at most `3` active obstacles.
 
-If Agent B places a 4th obstacle:
+When Agent B places a new obstacle while already at the limit:
 
-1. the oldest active obstacle is removed first
-2. the new obstacle is added
+1. the oldest obstacle is removed first with `shift()`
+2. the new obstacle is appended
 
-### Step C5: Update log and UI
+This is strict FIFO behavior.
 
-The game records the decisions made during the round and updates:
+Durations:
 
-- the grid
-- energy bars
-- token counts
-- minimax prune count
-- A\* path cost
-- fuzzy values
-- decision log
+- `roadblock`: `5` rounds
+- `trafficjam`: `8` rounds
 
-### Step C6: Check for timeout loss
+## 9. Can Agent B Reach the Goal?
 
-If `turnsRemaining` becomes `0`, the game ends and **Agent B wins**.
+Yes, physically it can.
 
-## 8. Agent A Actions and Costs
+- The goal tile is passable.
+- Agent B's reposition code does not forbid moving onto the goal.
+- Winning does not depend on Agent B reaching the goal.
 
-### Move
+So the important distinction is:
 
-- Moves to one adjacent legal cell
-- Energy cost depends on destination tile:
-  - `empty`: 1
-  - `fast`: 1
-  - `slow`: 2
-  - `trafficjam`: 3
+- Agent B can stand on the goal tile if its one-step chase logic takes it there.
+- But standing on the goal does not make Agent B win.
+- Agent B only wins by running out the turn counter before Agent A reaches the goal.
 
-### Boost
+## 10. Practical Summary
 
-- Moves two cells along the best route
-- Costs `4` energy
-
-### Wait
-
-- Restores `3` energy
-
-### RemoveObstacle
-
-- Removes one adjacent `roadblock` or `trafficjam`
-- Costs `2` energy
-- Costs `2` Agent A tokens
-
-### Important restrictions
-
-- Energy cannot go below `0`
-- Agent A cannot move if energy is `0`
-
-## 9. Agent B Actions and Costs
-
-### PlaceRoadblock
-
-- Token cost: `2`
-- Creates an impassable obstacle
-- Lasts `5` turns
-
-### PlaceTrafficJam
-
-- Token cost: `1`
-- Creates a movement-penalty obstacle
-- Lasts `8` turns
-
-### Reposition
-
-- Energy cost: `1`
-- Moves Agent B one cell
-
-### Wait
-
-- Restores `3` energy
-
-### Important restrictions
-
-- Agent B cannot place obstacles if it has `0` tokens
-- Obstacle placement must respect placement range rules
-
-## 10. How a Full Round Looks
-
-Here is the full gameplay flow in order:
-
-1. Agent A computes a path to the goal.
-2. Agent A generates legal actions.
-3. Agent A uses Minimax with Alpha-Beta Pruning.
-4. Agent A performs the chosen action.
-5. If Agent A reaches the goal, Agent A wins.
-6. Agent B computes fuzzy inputs.
-7. Agent B applies fuzzy rules.
-8. Agent B converts the rules into an urgency value.
-9. Agent B chooses and performs an action.
-10. The round counter increases.
-11. The timer decreases.
-12. Obstacles lose duration.
-13. Expired obstacles are removed.
-14. FIFO obstacle handling is applied if needed.
-15. The log and interface update.
-16. If time is over, Agent B wins.
-17. Otherwise, the next round starts.
-
-## 11. Winning Conditions
-
-### Agent A wins if:
-
-- it reaches the `goal` cell before time runs out
-
-### Agent B wins if:
-
-- the timer reaches `0` before Agent A reaches the goal
-
-## 12. What the Player Sees in the UI
-
-The game runs automatically because both sides are AI-controlled. The viewer can observe:
-
-- the live grid state
-- Agent A and Agent B positions
-- obstacle placement and expiry
-- energy and token bars
-- Agent A action decisions
-- Agent B urgency and fuzzy values
-- minimax pruning statistics
-- the rolling decision log
-
-## 13. Restarting the Game
-
-When restart is triggered:
-
-1. the current loop stops
-2. a new random map is generated
-3. both agents reset to their starting resources
-4. obstacle lists are cleared
-5. the timer resets to `60`
-6. the UI refreshes for a completely new run
+If you watch one full round, this is what is happening:
+
+1. Agent A searches for a route.
+2. Agent A simulates all legal actions with minimax.
+3. Agent A spends energy to move, boost, wait, or remove an adjacent obstacle.
+4. If Agent A lands on the goal, the run ends.
+5. Agent B estimates urgency with fuzzy logic.
+6. Agent B either places a blocking tile, places a costly traffic tile, moves closer to Agent A, or waits.
+7. Temporary obstacles age by one round.
+8. Expired obstacles disappear.
+9. If no rounds remain, Agent B wins. Otherwise the cycle repeats.
+
+## 11. Important Implementation Notes
+
+These points are easy to misunderstand when reading only the UI:
+
+- `fast` tiles are not actually faster in the current modular `src/` code. They cost the same as `empty`.
+- `trafficjam` is passable and increases movement cost.
+- `roadblock` is the red impassable obstacle.
+- `wall` is permanent and cannot be removed.
+- Agent B moves mainly to get obstacle placement range on Agent A's route.

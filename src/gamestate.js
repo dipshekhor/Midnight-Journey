@@ -21,13 +21,15 @@ function initGameState() {
   const start = { row: 1, col: 1 };
   const goal = { row: CONFIG.GRID_SIZE - 2, col: CONFIG.GRID_SIZE - 2 };
   const grids = buildFreshGrid();
+  const startPos = { row: start.row, col: start.col };
   const state = {
     grid: grids.grid,
     baseGrid: grids.baseGrid,
     agentA: {
-      position: { row: start.row, col: start.col },
+      position: startPos,
       energy: CONFIG.AGENT_A_ENERGY_START,
-      obstacleTokens: CONFIG.AGENT_A_TOKENS_START
+      obstacleTokens: CONFIG.AGENT_A_TOKENS_START,
+      recentPositions: [startPos]
     },
     agentB: {
       position: { row: CONFIG.GRID_SIZE - 1, col: CONFIG.GRID_SIZE - 1 },
@@ -59,6 +61,12 @@ function cloneState(state) {
 
 function capEnergy(value, cap) {
   return Math.max(0, Math.min(cap, value));
+}
+
+function rememberAgentAPosition(state) {
+  const recent = state.agentA.recentPositions ?? [];
+  recent.push({ ...state.agentA.position });
+  state.agentA.recentPositions = recent.slice(-6);
 }
 
 function removeObstacleAt(state, row, col) {
@@ -139,6 +147,7 @@ function applyAgentAAction(state, action) {
     }
   }
 
+  rememberAgentAPosition(next);
   next.lastActionA = action;
   checkGameOver(next);
   next.phase = "B";
@@ -190,7 +199,8 @@ if (typeof window !== "undefined") {
     finishRound,
     applyAgentAAction,
     applyAgentBAction,
-    capEnergy
+    capEnergy,
+    rememberAgentAPosition
   });
 }
 
@@ -206,6 +216,7 @@ if (typeof module !== "undefined") {
     finishRound,
     applyAgentAAction,
     applyAgentBAction,
-    capEnergy
+    capEnergy,
+    rememberAgentAPosition
   };
 }
